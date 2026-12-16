@@ -61,9 +61,76 @@ function usesPublishGate(text) {
   );
 }
 
+const GATE_PIN = "d1b1b308301c1413788a201bbcc128e117495f8d";
+
+function checkJob(text) {
+  const jobsAt = text.indexOf("\njobs:\n");
+  if (jobsAt < 0) {
+    return "";
+  }
+  const jobs = text.slice(jobsAt);
+  const checkAt = jobs.indexOf("\n  checks-passed:\n");
+  const deployAt = jobs.indexOf("\n  deploy:\n");
+  if (checkAt < 0 || deployAt < checkAt) {
+    return "";
+  }
+  return jobs.slice(checkAt, deployAt);
+}
+
+// A valid explicit publish is workflow_dispatch on main, through the
+// pinned gate that waits only for that step. A push to main is not one.
+function allowsExplicitPublish(text) {
+  const job = checkJob(text);
+  const jobs = text.slice(text.indexOf("\njobs:\n"));
+  const deployAt = jobs.indexOf("\n  deploy:\n");
+  const deploy = deployAt < 0 ? "" : jobs.slice(deployAt);
+  return (
+    starts(text, "workflow_dispatch", "main") &&
+    !starts(text, "push", "main") &&
+    job.includes("timeout-minutes: 35") &&
+    job.includes("github.event_name == 'workflow_dispatch'") &&
+    job.includes(GATE_PIN) &&
+    job.includes('ATLAS_PUBLISH_WAIT_SECONDS: "1800"') &&
+    job.includes("require_publish_checks.py") &&
+    job.includes("decision != 'publish'") &&
+    deploy.includes("needs: [checks-passed]") &&
+    deploy.includes(GATE_PIN) &&
+    deploy.includes("caller_event: ${{ github.event_name }}")
+  );
+}
+
 test("a valid production publish is allowed", () => {
   assert.equal(starts(source, "workflow_dispatch", "main"), true);
   assert.equal(usesPublishGate(source), true);
+  assert.equal(allowsExplicitPublish(source), true);
+});
+
+test("an invalid explicit publish is refused", () => {
+  const stalePin = [
+    "on:",
+    "  workflow_dispatch:",
+    "jobs:",
+    "  deploy:",
+    "    if: ${{ github.event_name == 'workflow_dispatch' }}",
+    "    uses: AtlasReaper311/atlas-infra/.github/workflows/validate-static.yml@c129326d68fcec0481eb475c4b101d6a3ffe7eb7",
+    "",
+  ].join("\n");
+  const noWait = source.replace('ATLAS_PUBLISH_WAIT_SECONDS: "1800"', 'ATLAS_PUBLISH_WAIT_SECONDS: "0"');
+  const shortJob = source.replace("timeout-minutes: 35", "timeout-minutes: 10");
+  const oldGate = source.replaceAll(GATE_PIN, "c129326d68fcec0481eb475c4b101d6a3ffe7eb7");
+  const pushRunsTheGate = source
+    .replace(
+      "on:\n  workflow_dispatch:\n",
+      "on:\n  push:\n    branches: [main]\n",
+    )
+    .replaceAll("    if: ${{ github.event_name == 'workflow_dispatch' }}\n", "");
+  assert.equal(allowsExplicitPublish(stalePin), false);
+  assert.equal(allowsExplicitPublish(noWait), false);
+  assert.equal(allowsExplicitPublish(shortJob), false);
+  assert.equal(allowsExplicitPublish(oldGate), false);
+  assert.equal(starts(pushRunsTheGate, "push", "main"), true);
+  assert.equal(allowsExplicitPublish(pushRunsTheGate), false);
+  assert.equal(starts(source, "push", "main"), false);
 });
 
 test("a push to main is refused", () => {
