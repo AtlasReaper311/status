@@ -34,6 +34,28 @@ test("Status header consumes the bounded aggregate contract", () => {
   assert.equal(parseEstateStatus(snapshot(20, 19), NOW).state, "unknown");
 });
 
+test("Header verdict ignores components that only exist while Core is awake", () => {
+  const flags = (down) => {
+    const names = ["registry", "notify", "specular_edge", "machine", "corpus", "specular"];
+    return Object.fromEntries(names.map((n) => [n, !down.includes(n)]));
+  };
+  const withFlags = (down) => ({
+    estate: {
+      operational: 6 - down.length,
+      total_components: 6,
+      checked_at: "2026-07-23T07:55:00Z",
+      components: flags(down),
+    },
+  });
+  const asleep = parseEstateStatus(withFlags(["machine", "corpus", "specular"]), NOW);
+  assert.equal(asleep.state, "operational");
+  assert.match(asleep.detail, /machine, corpus, specular/);
+  assert.equal(parseEstateStatus(withFlags(["corpus"]), NOW).state, "operational");
+  assert.equal(parseEstateStatus(withFlags(["notify"]), NOW).state, "degraded");
+  assert.equal(parseEstateStatus(withFlags(["notify", "registry"]), NOW).state, "unavailable");
+  assert.equal(parseEstateStatus(withFlags([]), NOW).state, "operational");
+});
+
 test("source HTML materializes the accepted shell and metadata", () => {
   const html = fs.readFileSync("index.html", "utf8");
   assert.match(html, /<title>Status \/\/ Atlas Systems<\/title>/);
