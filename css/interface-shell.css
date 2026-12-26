@@ -414,6 +414,7 @@ body.atlas-search-open {
   }
 
   .status-bottom-nav {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     padding-bottom: env(safe-area-inset-bottom);
     background: rgba(10, 10, 15, 0.97);
     backdrop-filter: blur(14px);
